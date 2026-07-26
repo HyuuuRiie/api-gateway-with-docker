@@ -1,0 +1,8 @@
+{
+  "noAlias": false,
+  "noInitModels": false,
+  "noWrite": false,
+  "noViews": true,
+  "timestamps": false,
+  "paranoid": false
+}

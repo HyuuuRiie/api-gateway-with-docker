@@ -1,0 +1,134 @@
+services:
+
+  #1. Nginx Gateway
+  nginx:
+    image: nginx:alpine
+    container_name: api_gateway
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+    depends_on:
+      auth_service:
+        condition: service_healthy
+      hr_service:
+        condition: service_healthy
+    networks:
+      - hr_network 
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:${PORT}/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  #2. Auth Service 
+  auth_service:
+    build:
+      context: ./auth-service-api  
+      dockerfile: Dockerfile
+    container_name: auth_service
+    restart: unless-stopped
+    expose:
+      - "3001"
+    env_file:
+      - ./auth-service-api/.env   
+    environment:
+      DB_HOST: postgres_auth
+    depends_on:
+      postgres_auth:
+        condition: service_healthy
+    networks:
+      - hr_network
+    healthcheck:
+      test:         ["CMD", "wget", "-qO-", "http://localhost:3001/health"]
+      interval:     30s
+      timeout:      10s
+      retries:      3
+      start_period: 30s
+
+  #3. HR Service
+  hr_service:
+    build:
+      context: ./hr-service-api    
+      dockerfile: Dockerfile
+    container_name: hr_service
+    restart: unless-stopped
+    expose:
+      - "3002"
+    env_file:
+      - ./hr-service-api/.env     
+    environment:
+      DB_HOST: postgres_hr
+    depends_on:
+      postgres_hr:
+        condition: service_healthy
+    networks:
+      - hr_network
+    healthcheck:
+      test:         ["CMD", "wget", "-qO-", "http://localhost:3002/api-docs"]
+      interval:     30s
+      timeout:      10s
+      retries:      3
+      start_period: 30s
+
+  #4. PostgreSQL — Auth 
+  postgres_auth:
+    image: postgres:16-alpine
+    container_name: postgres_auth
+    restart: unless-stopped
+    expose:
+      - "5432"
+    env_file:
+      - ./auth-service-api/.env  
+    environment:
+      POSTGRES_USER:     ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-Raph4el}
+      POSTGRES_DB:       ${DB_NAME:-hr_db}
+    volumes:
+      - postgres_auth_data:/var/lib/postgresql/data
+      - ./auth-service-api/sql:/docker-entrypoint-initdb.d  
+    networks:
+      - hr_network
+    healthcheck:
+      test:         ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval:     5s
+      timeout:      5s
+      retries:      10
+      start_period: 20s
+
+  #5. PostgreSQL — HR 
+  postgres_hr:
+    image: postgres:16-alpine
+    container_name: postgres_hr
+    restart: unless-stopped
+    expose:
+      - "5432"
+    env_file:
+      - ./hr-service-api/.env    
+    environment:
+      POSTGRES_USER:     ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-Raph4el}
+      POSTGRES_DB:       ${DB_NAME:-hr_db}
+    volumes:
+      - postgres_hr_data:/var/lib/postgresql/data
+      - ./hr-service-api/sql:/docker-entrypoint-initdb.d    
+    networks:
+      - hr_network
+    healthcheck:
+      test:         ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval:     5s
+      timeout:      5s
+      retries:      10
+      start_period: 20s
+
+volumes:
+  postgres_auth_data:
+  postgres_hr_data:
+
+networks:
+  hr_network:
+    driver: bridge
+    name:   hr_network

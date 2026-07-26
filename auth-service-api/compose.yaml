@@ -1,0 +1,105 @@
+
+
+services:
+
+   #Nginx (SSL Termination + Reverse Proxy) 
+  nginx:
+    image: nginx:alpine
+    container_name: auth_nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"    # HTTP → redirect ke HTTPS
+      - "443:443"  # HTTPS
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+
+      # Pilihan A — self-signed (development)
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+
+      # Pilihan B — Let's Encrypt (production, uncomment ini)
+      # - /etc/letsencrypt/live/yourdomain.com/fullchain.pem:/etc/nginx/ssl/cert.pem:ro
+      # - /etc/letsencrypt/live/yourdomain.com/privkey.pem:/etc/nginx/ssl/key.pem:ro
+    depends_on:
+      auth_service:
+        condition: service_healthy
+    networks:
+      - auth_network
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:${PORT}/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  #Postgres
+  postgres_db:
+    image: postgres:16-alpine
+    container_name: auth_postgres_container
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./sql:/docker-entrypoint-initdb.d
+    networks:
+      - auth_network
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  auth_service:
+    build: .
+    container_name: auth_service_container
+    restart: unless-stopped
+    # ← Cara 1: Lempar langsung satu file .env sekaligus
+    #env_file:
+    #  - .env
+    # ← Cara 2: pass satu-satu dari .env
+    environment:
+      NODE_ENV: ${NODE_ENV}
+      PORT: ${PORT}
+      DB_HOST: postgres_db # ← override host ke nama service
+      DB_PORT: ${DB_PORT}
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_SCHEMA: ${DB_SCHEMA}
+      DB_POOL_MAX: ${DB_POOL_MAX}
+      DB_POOL_MIN: ${DB_POOL_MIN}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      JWT_ACCESS_EXPIRES: ${JWT_ACCESS_EXPIRES}
+      JWT_REFRESH_EXPIRES: ${JWT_REFRESH_EXPIRES}
+      MAIL_HOST: ${MAIL_HOST}
+      MAIL_PORT: ${MAIL_PORT}
+      MAIL_SECURE: ${MAIL_SECURE}
+      MAIL_USER: ${MAIL_USER}
+      MAIL_PASSWORD: ${MAIL_PASSWORD}
+      MAIL_FROM: ${MAIL_FROM}
+      OTP_LENGTH: ${OTP_LENGTH}
+      OTP_EXPIRY_MINUTES: ${OTP_EXPIRY_MINUTES}
+      OTP_MAX_ATTEMPTS: ${OTP_MAX_ATTEMPTS}
+      LOCKOUT_MAX_FAILED: ${LOCKOUT_MAX_FAILED}
+      LOCKOUT_MINUTES: ${LOCKOUT_MINUTES}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED}
+    ports:
+      - "${PORT}:${PORT}"
+    depends_on:
+      postgres_db:
+        condition: service_healthy
+    networks:
+      - auth_network
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  auth_network:
+    driver: bridge
